@@ -1,7 +1,7 @@
 {
   "name": "forgeapi",
-  "version": "0.16.0",
-  "description": "把网页、公开服务、第三方来源锻造成 AI 能调用的统一接口 | 26 插件 + MCP + 工作流 + 控制台",
+  "version": "0.17.0",
+  "description": "把网页、公开服务、第三方来源锻造成 AI 能调用的统一接口 | 30 插件 + 9 模板 + MCP + 工作流编排 + 签名调度 + 开机自启 + 源码/图片/点击式多类型获取",
   "type": "module",
   "bin": {
     "forge": "./dist/cli/index.js"
@@ -70,7 +70,12 @@
     "markdown",
     "pdf-text",
     "headless-browser",
-    "data-pipeline"
+    "data-pipeline",
+    "image-scraping",
+    "image-search",
+    "source-fetch",
+    "click-interaction",
+    "multi-channel-search"
   ],
   "license": "MIT",
   "repository": {

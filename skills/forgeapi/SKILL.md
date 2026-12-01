@@ -1,6 +1,6 @@
 ---
 name: forgeapi
-description: 用本地 forge CLI 把网页、公开服务、第三方来源变成结构化数据。抓网页字段、多源搜索聚合（含 DDG/Bing/Google News 多引擎 websearch）、RSS、GitHub、论坛会话、维基百科与百度百科词条、行情快照与股吧讨论（quote/guba）、天气汇率翻译、截图/PDF/元信息、sitemap 与全站爬取、表单提交、WebSocket 采集、CSV 读取与表达式计算，并串成管线时使用。关键词：forge、抓取、聚合、爬取、网页提取、搜索、百科、行情、股价、股吧、论坛、数据管线、截图、PDF、sitemap、ws、csv。
+description: 用本地 forge CLI 把网页、公开服务、第三方来源变成结构化数据。30 插件：网页字段/多源搜索聚合（DDG/Bing/Google News/搜狗 多引擎 websearch + 多渠道 search-aggregate）/RSS/GitHub/论坛会话/维基与百度百科/行情与股吧/天气汇率翻译/截图·PDF/源码获取(src-fetch)/图片爬取(img-crawl)/图片搜索(img-search)/点击式交互(click-search)/sitemap 与全站爬取/表单提交/WebSocket/CSV/表达式计算，并串成管线。关键词：forge、抓取、聚合、爬取、网页提取、搜索、图片搜索、源码、点击搜索、百科、行情、股价、股吧、论坛、数据管线、截图、PDF、sitemap、ws、csv。
 ---
 
 # ForgeAPI 执行手册
@@ -20,7 +20,7 @@ description: 用本地 forge CLI 把网页、公开服务、第三方来源变�
 ## 先探能力
 
 ```bash
-forge list --json                 # 26 个插件（含 enabled）
+forge list --json                 # 30 个插件（含 enabled）
 forge schema <plugin>             # JSON Schema
 forge skill <plugin>              # 完整说明书
 forge doctor                      # 环境自检（chromium 就绪？）
@@ -48,6 +48,24 @@ forge doctor                      # 环境自检（chromium 就绪？）
 | 天气/汇率/翻译 | `weather` / 模板 | `city` / `from`,`to` / `text` |
 | 站点地图 | `sitemap` | `url`, `since`, `prefix` |
 | 截图/PDF | `screenshot` / `pdf` | `url`, `fullPage`, `format` |
+| 源码获取（JS/CSS/CDN） | `src-fetch` | `url`, `mode`(page/direct), `kinds`, `save` |
+| 图片爬取（含懒加载） | `img-crawl` | `url`, `domain`, `minW`, `output`(path/base64/url) |
+| 图片搜索（多渠道） | `img-search` | `query`, `channels`(bing/duckduckgo/yandex), `download` |
+| 点击式交互取数 | `click-search` | `url`, `input`, `click`(submit?), `capture`(list/urls), `actions` |
+
+## 多类型获取配方（按「我要什么」选）
+
+| 我要 | 用 | 关键 |
+| --- | --- | --- |
+| 源码 / 前端 JS / CSS / CDN 文件原文 | `src-fetch` | `mode=page` 枚举页内 `script[src]/link[rel=stylesheet]` 逐个取原文；`direct` 直接取某 URL；`save=true` 落盘 |
+| 一页里的所有图（含懒加载） | `img-crawl` | 先 `scroll` 滚动触发懒加载再枚举；`domain` 过滤 CDN、`minW/minH` 去小图标；`output=base64` 给模型看图 |
+| 按关键词搜图 | `img-search` | `channels=bing,duckduckgo`（默认双渠道去重合并）；`yandex` 常撞验证码；要图本体加 `download=true` |
+| 必须先点/填才出数据的站 | `click-search` | `input` 填搜框 → `click.submit=true` 回车提交 → `capture` 抓跳转后的结果列表；复杂流程用 `actions` 多步 |
+| 多渠道一次搜全 | `search-aggregate` | `sources` 可选 `hn,wiki,github,bing,bing-rss,ddg,google-news,sogou`，并发 + 按标题去重合并 |
+
+带花括号 / 嵌套 JSON 的参数一律走 `--params-file`（shell 引号会破坏嵌套结构）。
+
+## 高频命令
 | WebSocket 流 | `ws` | `url`, `subscribe`, `messages`, `filter` |
 | CSV 读入 | `csv` | `file`/`url`, `delimiter` |
 | 读 PDF 文本 | `pdf-text` | `file`/`url`, `pages` |
@@ -114,14 +132,20 @@ output: { total: "${steps.search.data.total}", pages: "${steps.detail.items}" }
 
 ## 实测事实（2026-11，本机）
 
-- 26 插件 / 9 模板 / 28 CLI 命令 / 10 页签 Web 控制台 / MCP 三件套
-- 自验 143、单测 154、ci-smoke 17、语法门禁 25/25（`npm run check:plugins`）
+- 30 插件 / 9 模板 / 28 CLI 命令 / 10 页签 Web 控制台 / MCP 三件套
+- 自验 149、单测 154、ci-smoke 17、语法门禁 29/29（`npm run check:plugins`）
 - `quote` 腾讯源 fetch 直达 589ms；`baike` openapi 1.4s 出 13 字段；`wiki` 465~637ms
 - `websearch` 相关度：DDG 100% / Google News 100% / Bing RSS 89% / 搜狗 89%
+- `search-aggregate` 多渠道实测：`ddg`/`google-news`/`bing-rss` 各出 3 条，去重合并 6
 - `guba` 淘股吧通道 21s（东财风控重试后 auto 切换），返回行情块 + 讨论流
+- 新增 4 插件实测（0.17.0）：
+  - `src-fetch` 枚举 example.com 页内资源 1 条、抓原文 ok
+  - `img-crawl` wikimedia 枚举 20 图、url 模式 5 条成功
+  - `img-search` bing 渠道 5 张 `th.bing.com` 原图直链（池内 `a.iusc.m` 为 undefined，回退读卡内 `<img>` src）
+  - `click-search` bing 主页填词 + 回车提交 → 跳转 search 页 → 抓 5 条结果
 - 浏览器池首次 ~3-7s、后续 ~0.7s；idle 60s 自动回收（有活跃任务时只顺延）
 - 走不通的路已记档：东财 `gbapi` Articlelist 12 组 JSONP 全空、雪球撞滑块、
-  淘股吧详情页 302 登录（列表+行情+摘要可读）
+  淘股吧详情页 302 登录（列表+行情+摘要可读）；Yandex 图搜本机常撞验证码（img-search 走 bing/ddg 兜底）
 
 ## 自启动与安装
 

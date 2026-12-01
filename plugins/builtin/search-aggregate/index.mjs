@@ -72,6 +72,113 @@ const SOURCES = {
     }
     return out;
   },
+
+  // ── 0.17.0 扩：多渠道聚合 ──
+  'bing-rss': async (q, limit) => {
+    const r = await fetch(
+      `https://www.bing.com/search?q=${encodeURIComponent(q)}&format=rss&mkt=zh-CN&count=${limit}`,
+      {
+        headers: {
+          'user-agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        },
+      },
+    );
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const xml = await r.text();
+    const out = [];
+    for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+      if (out.length >= limit) break;
+      const g = (t) => new RegExp(`<${t}>([\\s\\S]*?)</${t}>`).exec(m[1]);
+      const un = (s) => (s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim();
+      out.push({
+        title: un(g('title') && g('title')[1]),
+        url: un(g('link') && g('link')[1]),
+        snippet: un(g('description') && g('description')[1]).replace(/<[^>]+>/g, ' ').slice(0, 300),
+        score: 0,
+      });
+    }
+    if (!out.length) throw new Error('RSS 无 item');
+    return out;
+  },
+
+  ddg: async (q, limit) => {
+    const r = await fetch('https://html.duckduckgo.com/html/?q=' + encodeURIComponent(q), {
+      headers: {
+        'user-agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok && r.status !== 202) throw new Error(`HTTP ${r.status}`);
+    const html = await r.text();
+    if (!html.includes('result__a')) throw new Error('DDG 返回 202 挑战页');
+    const out = [];
+    const re = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+    let m;
+    while ((m = re.exec(html)) && out.length < limit) {
+      let u = m[1];
+      const uddg = /uddg=([^&]+)/.exec(u);
+      if (uddg) u = decodeURIComponent(uddg[1]);
+      const title = m[2].replace(/<[^>]+>/g, '').trim();
+      if (title) out.push({ title, url: u, snippet: '', score: 0 });
+    }
+    if (!out.length) throw new Error('DDG 无结果');
+    return out;
+  },
+
+  'google-news': async (q, limit) => {
+    const r = await fetch(
+      'https://news.google.com/rss/search?q=' + encodeURIComponent(q) + '&hl=zh-CN&gl=CN&ceid=CN:zh-Hans',
+      {
+        headers: {
+          'user-agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        },
+        signal: AbortSignal.timeout(15000),
+      },
+    );
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const xml = await r.text();
+    const out = [];
+    for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+      if (out.length >= limit) break;
+      const g = (t) => new RegExp(`<${t}>([\\s\\S]*?)</${t}>`).exec(m[1]);
+      const un = (s) => (s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim();
+      out.push({
+        title: un(g('title') && g('title')[1]),
+        url: un(g('link') && g('link')[1]),
+        snippet: un(g('source') && g('source')[1]),
+        score: 0,
+      });
+    }
+    if (!out.length) throw new Error('无 item');
+    return out;
+  },
+
+  sogou: async (q, limit) => {
+    const r = await fetch('https://www.sogou.com/web?query=' + encodeURIComponent(q), {
+      headers: {
+        'user-agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const html = await r.text();
+    if (/antispider|verify/i.test(html)) throw new Error('sogou 反爬');
+    const out = [];
+    const re = /<h3[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+    let m;
+    while ((m = re.exec(html)) && out.length < limit) {
+      let u = m[1];
+      if (u.startsWith('/link?url=')) u = 'https://www.sogou.com' + u;
+      out.push({ title: m[2].replace(/<[^>]+>/g, '').trim(), url: u, snippet: '', score: 0 });
+    }
+    if (!out.length) throw new Error('sogou 无结果');
+    return out;
+  },
 };
 
 function dedupe(items) {
@@ -100,7 +207,7 @@ export default {
     type: 'object',
     properties: {
       query: { type: 'string', description: '查询关键词' },
-      sources: { type: 'string', description: '逗号分隔来源：hn,wiki,github,bing', default: 'hn,wiki,github' },
+      sources: { type: 'string', description: '逗号分隔来源：hn,wiki,github,bing,bing-rss,ddg,google-news,sogou', default: 'hn,wiki,github' },
       limit: { type: 'integer', description: '每个来源条数', default: 10 },
       dedupe: { type: 'boolean', description: '是否按标题去重', default: true },
     },
@@ -131,7 +238,7 @@ export default {
     const flat = results.flatMap((r) => r.items.map((it) => ({ ...it, 来源: r.name })));
     const final = params.dedupe === false ? flat : dedupe(flat);
 
-    const order = { hn: 0, github: 1, wiki: 2, bing: 3 };
+    const order = { hn: 0, github: 1, wiki: 2, 'bing-rss': 3, bing: 4, ddg: 5, 'google-news': 6, sogou: 7 };
     final.sort((a, b) => (b.score || 0) - (a.score || 0) || (order[a.来源] ?? 9) - (order[b.来源] ?? 9));
 
     return {

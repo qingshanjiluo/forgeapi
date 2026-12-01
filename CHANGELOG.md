@@ -1,3 +1,28 @@
+## 0.17.0
+
+多类型获取扩容：4 个新插件 + 聚合扩渠道（26 → 30 插件）。
+
+### 新增插件（各带 skill.md，逐一实测）
+
+- `src-fetch`：源码获取——枚举页内 script[src]/link[stylesheet] 并逐个取原文，或 direct 取任意 URL 源码；save 落盘
+- `img-crawl`：图片爬取——页内/站点 img 枚举（含懒加载滚动触发），按域名/尺寸过滤，批量下载或返 base64
+- `img-search`：图片搜索（多渠道）——Bing/Yandex/DDG 图搜，渲染抓原图直链，按 URL 去重合并；Yandex 常撞验证码走 bing/ddg 兜底
+- `click-search`：点击式交互取数——填搜索框→点/回车提交→捕获跳转/弹窗/结果列表；支持 actions 多步序列
+
+### search-aggregate 扩渠道
+
+`sources` 新增 bing-rss / ddg / google-news / sogou（原 hn,wiki,github,bing 保留），并发 + 按标题去重。实测 ddg/google-news/bing-rss 各出 3 条合并 6。
+
+### 修复与踩坑（记档）
+
+- img-search bing：池内 a.iusc.m 为 undefined → 回退读卡内 <img> src（th.bing.com 原图直链）
+- click-search：提交触发导航后旧 context 被销毁 → 补 waitForLoadState('domcontentloaded') 再 capture
+- img-crawl：output=url/path 模式把「取值」计入成功计数
+
+### 质量
+
+- 插件 30；语法门禁 29/29；单测 154/0 fail；build tsc exit=0
+
 # CHANGELOG
 
 ## 0.16.0
