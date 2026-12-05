@@ -1,3 +1,23 @@
+## 0.17.1
+
+批量任务解析修复：`_note` 字符串被当数组遍历 / 元数据静默丢失。
+
+### 修复
+
+- **`_note` 归一**：任务文件的 `_note` 支持字符串、数组、标量三种写法，统一归一为单个字符串（数组按 ` / ` 拼接）。字符串绝不会被逐字符遍历——这是"批量模式 `_note` 被当数组"的直接原因。
+- **元数据不再静默丢弃**：旧 `normalizeTask` 只保留 plugin/command/params/id，其余字段（含 `_note`、`_owner`、`_tag`）全部丢掉，导致结果无法与任务对齐。现在 `_note` 进 `task.note`，其余 `_` 前缀字段进 `task.meta`，均不污染 `params`。
+- **`params` 类型错不再静默降级**：旧代码 `typeof params === 'object' ? params : {}` 把传错类型变成"插件少参数"的间接错误。现在直接报 `任务 X 的 params 必须是对象，当前是 string`。
+- **新增 `{ _note, tasks: [...] }` 包装格式**：旧版会落到 JSONL 分支报「第 N 行不是合法 JSON」，错误信息完全指不到真正原因。
+- **单对象既无 plugin 也无 tasks**：给出可照做的错误（列出当前字段 + 三种正确格式）。
+- **错误行号精确**：JSONL 里结构错误（非 JSON 语法错）也带上行号，且不被 JSONL 分支掩盖。
+- **结果带 note**：`--stream` 的 progress/result 与 `summarizeBatch` 的 failures 都带 `note`，便于按备注对齐。
+
+### 验证
+
+- 新增 7 条回归测试（_note 三形态 / params 类型 / 包装格式 / 无 plugin 提示 / failures 带 note）
+- 单测 161/0；语法门禁 29/29；tsc exit=0
+- 端到端：`forge batch .t-batch.json --stream` 两条结果均带 `note`
+
 ## 0.17.0
 
 多类型获取扩容：4 个新插件 + 聚合扩渠道（26 → 30 插件）。

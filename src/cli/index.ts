@@ -610,7 +610,7 @@ program
         onProgress: stream
           ? (ev) => process.stdout.write(JSON.stringify({
               type: 'progress', state: ev.state, index: ev.index, total: ev.total,
-              plugin: ev.task.plugin, id: ev.task.id ?? null,
+              plugin: ev.task.plugin, id: ev.task.id ?? null, note: ev.task.note ?? null,
             }) + '\n')
           : undefined,
       },
@@ -636,7 +636,7 @@ program
         if (!r) continue;
         process.stdout.write(JSON.stringify({
           type: 'result', index: r.index, plugin: r.task.plugin, id: r.task.id ?? null,
-          ok: r.ok, ms: r.ms, attempts: r.attempts,
+          note: r.task.note ?? null, ok: r.ok, ms: r.ms, attempts: r.attempts,
           ...(r.ok ? { data: r.data } : { error: r.error }),
         }) + '\n');
       }

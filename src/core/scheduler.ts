@@ -17,6 +17,14 @@ export interface BatchTask {
   params?: Record<string, unknown>;
   /** 任务标签，便于在结果里对齐 */
   id?: string;
+  /**
+   * 任务备注（来自任务文件的 `_note`）。
+   * 任务文件里 `_note` 常被写成字符串或数组两种形态，这里统一归一为字符串，
+   * 绝不把字符串当数组逐字符遍历 —— 那是历史上出现过的一类错误。
+   */
+  note?: string;
+  /** 任务文件里其余 `_` 前缀元数据字段，原样保留供审计/对齐（不传给插件） */
+  meta?: Record<string, unknown>;
 }
 
 export interface BatchOptions {
@@ -44,7 +52,7 @@ export interface BatchResult {
   attempts: number;
 }
 
-/** 读任务文件：自动识别 JSON 数组 / JSONL */
+/** 读任务文件：自动识别 JSON 数组 / JSONL / 带 tasks 的包装对象 */
 export function readTasks(file: string): BatchTask[] {
   const raw = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
   const trimmed = raw.trim();
@@ -57,12 +65,29 @@ export function readTasks(file: string): BatchTask[] {
     return arr.map(normalizeTask);
   }
 
-  // 单个对象
+  // 单个对象：可能是 ① 单任务 ② { _note, tasks: [...] } 包装
   if (trimmed.startsWith('{')) {
     try {
       const one = JSON.parse(trimmed);
-      if (one && typeof one === 'object' && !Array.isArray(one) && one.plugin) return [normalizeTask(one)];
-    } catch { /* 落到 JSONL */ }
+      if (one && typeof one === 'object' && !Array.isArray(one)) {
+        // 包装格式：{ _note?, tasks: [...] } —— 旧版会落到 JSONL 分支报
+        // 「第 N 行不是合法 JSON」，错误信息完全指不到真正原因
+        const list = one.tasks ?? one.items ?? one.batch;
+        if (Array.isArray(list)) {
+          return list.map(normalizeTask);
+        }
+        if (one.plugin || one.name) return [normalizeTask(one)];
+        // 既不是包装也不是单任务 —— 给出能直接照做的提示
+        throw new Error(
+          '任务文件是单个对象但既没有 plugin 字段、也没有 tasks 数组。'
+          + `当前字段：${Object.keys(one).join(', ') || '(空)'}。`
+          + '应为 JSON 数组 [{plugin,...}]、JSONL、或 { tasks: [...] } 包装格式。',
+        );
+      }
+    } catch (e) {
+      // JSON.parse 失败 → 落到 JSONL；normalizeTask/结构错误 → 直接抛（别被 JSONL 掩盖）
+      if (!(e instanceof SyntaxError)) throw e;
+    }
   }
 
   // JSONL
@@ -73,20 +98,57 @@ export function readTasks(file: string): BatchTask[] {
     try {
       out.push(normalizeTask(JSON.parse(s)));
     } catch (e) {
-      throw new Error(`第 ${i + 1} 行不是合法 JSON: ${(e as Error).message}`);
+      if (e instanceof SyntaxError) throw new Error(`第 ${i + 1} 行不是合法 JSON: ${e.message}`);
+      throw new Error(`第 ${i + 1} 行任务无效: ${(e as Error).message}`);
     }
   }
   return out;
 }
 
 function normalizeTask(t: any): BatchTask {
-  if (!t || typeof t !== 'object') throw new Error('任务必须是对象');
-  if (!t.plugin || typeof t.plugin !== 'string') throw new Error('任务缺少 plugin 字段');
+  if (!t || typeof t !== 'object' || Array.isArray(t)) throw new Error('任务必须是对象');
+
+  // plugin：允许写成 plugin 或 name（历史写法），但必须是字符串
+  const pluginRaw = t.plugin ?? t.name;
+  if (!pluginRaw || typeof pluginRaw !== 'string') throw new Error('任务缺少 plugin 字段');
+  const plugin = pluginRaw;
+
+  // params：给了就必须是对象。历史上这里静默降级成 {}，把「传错类型」变成
+  // 「插件少参数」的间接错误，排查成本极高 —— 现在直接报清楚。
+  let params: Record<string, unknown> = {};
+  if (t.params !== undefined && t.params !== null) {
+    if (typeof t.params !== 'object' || Array.isArray(t.params)) {
+      const actual = Array.isArray(t.params) ? 'array' : typeof t.params;
+      throw new Error(`任务 ${plugin} 的 params 必须是对象，当前是 ${actual}`);
+    }
+    params = t.params;
+  }
+
+  // _note：字符串 / 数组 / 标量三种写法都归一成字符串。
+  // 关键：绝不 `for (const c of note)` 逐字符遍历 —— 那正是「字符串被当数组」的坑。
+  let note: string | undefined;
+  const rawNote = t._note ?? t.note;
+  if (typeof rawNote === 'string') {
+    note = rawNote;
+  } else if (Array.isArray(rawNote)) {
+    note = rawNote.map((x) => (typeof x === 'string' ? x : String(x))).join(' / ');
+  } else if (rawNote !== undefined && rawNote !== null) {
+    note = String(rawNote);
+  }
+
+  // 其余 `_` 前缀字段原样保留（审计/对齐用），一律不传进 params
+  const meta: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(t)) {
+    if (k.startsWith('_') && k !== '_note') meta[k] = v;
+  }
+
   return {
-    plugin: t.plugin,
-    command: t.command,
-    params: (t.params && typeof t.params === 'object') ? t.params : {},
-    id: t.id,
+    plugin,
+    command: typeof t.command === 'string' ? t.command : undefined,
+    params,
+    id: t.id === undefined || t.id === null ? undefined : String(t.id),
+    ...(note === undefined ? {} : { note }),
+    ...(Object.keys(meta).length ? { meta } : {}),
   };
 }
 
@@ -202,13 +264,13 @@ async function withTimeout<T>(p: Promise<T>, ms?: number): Promise<T> {
 export function summarizeBatch(results: BatchResult[]): {
   total: number; ok: number; fail: number; ms: number;
   byPlugin: Record<string, { ok: number; fail: number }>;
-  failures: { index: number; plugin: string; id?: string; error: string }[];
+  failures: { index: number; plugin: string; id?: string; note?: string; error: string }[];
 } {
   let ok = 0;
   let fail = 0;
   let ms = 0;
   const byPlugin: Record<string, { ok: number; fail: number }> = {};
-  const failures: { index: number; plugin: string; id?: string; error: string }[] = [];
+  const failures: { index: number; plugin: string; id?: string; note?: string; error: string }[] = [];
 
   for (const r of results) {
     if (!r) continue;
@@ -217,7 +279,7 @@ export function summarizeBatch(results: BatchResult[]): {
     if (r.ok) { ok++; bucket.ok++; }
     else {
       fail++; bucket.fail++;
-      failures.push({ index: r.index, plugin: r.task.plugin, id: r.task.id, error: r.error || '' });
+      failures.push({ index: r.index, plugin: r.task.plugin, id: r.task.id, note: r.task.note, error: r.error || '' });
     }
   }
   return { total: results.filter(Boolean).length, ok, fail, ms, byPlugin, failures };

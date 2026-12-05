@@ -80,6 +80,85 @@ test('readTasks 坏 JSONL 行报行号', () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+/* ---------------- _note 归一（字符串绝不被当数组逐字符遍历） ---------------- */
+
+test('_note 字符串原样保留为单个字符串', () => {
+  const dir = tmpDir();
+  const f = path.join(dir, 'note.json');
+  fs.writeFileSync(f, JSON.stringify([
+    { plugin: 'a', _note: '这批是搜索任务' },
+  ]), 'utf8');
+  const t = readTasks(f);
+  assert.equal(t.length, 1, '_note 是字符串时不能产生多条任务');
+  assert.equal(t[0].note, '这批是搜索任务');
+  assert.equal(typeof t[0].note, 'string');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('_note 数组按 / 拼接，不逐字符', () => {
+  const dir = tmpDir();
+  const f = path.join(dir, 'note-arr.json');
+  fs.writeFileSync(f, JSON.stringify([
+    { plugin: 'a', _note: ['第一步', '第二步'] },
+  ]), 'utf8');
+  const t = readTasks(f);
+  assert.equal(t.length, 1);
+  assert.equal(t[0].note, '第一步 / 第二步');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('_note 不污染 params，其余 _ 前缀进 meta', () => {
+  const dir = tmpDir();
+  const f = path.join(dir, 'note-meta.json');
+  fs.writeFileSync(f, JSON.stringify([
+    { plugin: 'a', params: { q: 'x' }, _note: '备注', _owner: 'team', _tag: ['p1', 'p2'] },
+  ]), 'utf8');
+  const t = readTasks(f);
+  assert.deepEqual(t[0].params, { q: 'x' });
+  assert.equal(t[0].note, '备注');
+  assert.deepEqual(t[0].meta, { _owner: 'team', _tag: ['p1', 'p2'] });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('params 传错类型直接报错，不静默降级成 {}', () => {
+  const dir = tmpDir();
+  const f = path.join(dir, 'badparams.json');
+  fs.writeFileSync(f, JSON.stringify([{ plugin: 'a', params: 'query=x' }]), 'utf8');
+  assert.throws(() => readTasks(f), /params 必须是对象.*string/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('tasks 包装格式可读，且不再误报为坏 JSONL', () => {
+  const dir = tmpDir();
+  const f = path.join(dir, 'wrapped.json');
+  fs.writeFileSync(f, JSON.stringify({
+    _note: '整批说明',
+    tasks: [{ plugin: 'a', params: { q: 1 } }, { plugin: 'b' }],
+  }), 'utf8');
+  const t = readTasks(f);
+  assert.equal(t.length, 2);
+  assert.equal(t[0].plugin, 'a');
+  assert.equal(t[1].plugin, 'b');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('单对象既无 plugin 也无 tasks 时给出可照做的错误', () => {
+  const dir = tmpDir();
+  const f = path.join(dir, 'confusing.json');
+  fs.writeFileSync(f, JSON.stringify({ _note: '只有备注', foo: 1 }), 'utf8');
+  assert.throws(() => readTasks(f), /既没有 plugin 字段、也没有 tasks 数组/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('summarizeBatch 的 failures 带 note 便于对齐', () => {
+  const results = [
+    { index: 0, task: { plugin: 'a', note: '第一批' } as BatchTask, ok: false, error: 'boom', ms: 1, attempts: 1 },
+  ];
+  const s = summarizeBatch(results as any);
+  assert.equal(s.failures.length, 1);
+  assert.equal((s.failures[0] as any).note, '第一批');
+});
+
 /* ---------------- 批量执行 ---------------- */
 
 const mk = (n: number): BatchTask[] => Array.from({ length: n }, (_v, i) => ({ plugin: 'p', params: { i }, id: `t${i}` }));
